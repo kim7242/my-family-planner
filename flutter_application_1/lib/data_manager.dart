@@ -20,6 +20,24 @@ class SearchResultItem {
   });
 }
 
+class PastUnfinishedTask {
+  final String dateStr;
+  final String shortDate; // MM/dd
+  final String text;
+  final bool isRecurring;
+  final int? taskIndex;
+  final String? recurringId;
+
+  const PastUnfinishedTask({
+    required this.dateStr,
+    required this.shortDate,
+    required this.text,
+    required this.isRecurring,
+    this.taskIndex,
+    this.recurringId,
+  });
+}
+
 class DataManager {
   static const String dbUrl = "https://familyplanners-a98b5-default-rtdb.firebaseio.com";
 
@@ -581,6 +599,43 @@ class DataManager {
       }
     }
 
+    return results;
+  }
+
+  static List<PastUnfinishedTask> getRecentUnfinishedTasks(DateTime baseDate, {int days = 3}) {
+    final results = <PastUnfinishedTask>[];
+    for (int delta = 1; delta <= days; delta++) {
+      final pastDt = baseDate.subtract(Duration(days: delta));
+      final dStr = DateFormat('yyyy-MM-dd').format(pastDt);
+      final shortDate = DateFormat('MM/dd').format(pastDt);
+
+      final dayTasks = tasks[dStr] ?? [];
+      for (int i = 0; i < dayTasks.length; i++) {
+        if (dayTasks[i]['done'] != true) {
+          results.add(PastUnfinishedTask(
+            dateStr: dStr,
+            shortDate: shortDate,
+            text: (dayTasks[i]['text'] ?? '').toString(),
+            isRecurring: false,
+            taskIndex: i,
+          ));
+        }
+      }
+
+      final dayRecs = getRecurringTasksForDate(pastDt);
+      for (final rec in dayRecs) {
+        final recId = rec['id'].toString();
+        if (!isRecurringDone(dStr, recId)) {
+          results.add(PastUnfinishedTask(
+            dateStr: dStr,
+            shortDate: shortDate,
+            text: (rec['text'] ?? '').toString(),
+            isRecurring: true,
+            recurringId: recId,
+          ));
+        }
+      }
+    }
     return results;
   }
 

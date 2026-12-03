@@ -23,6 +23,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   String? _pendingNoteDate;
   String _noteSaveStatus = ''; // '', 'saving', 'saved'
   bool _isRefreshing = false;
+  bool _pastExpanded = true;
 
   String get _currentDateStr => DateFormat('yyyy-MM-dd').format(_currentDate);
   String get _currentDisplay => DateFormat('MM월 dd일 (E)', 'ko_KR').format(_currentDate);
@@ -300,6 +301,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                   ],
                 ),
               ),
+              if (_isToday) _buildRecentUnfinishedCard(),
               SizedBox(
                 height: MediaQuery.of(context).size.height * 0.43,
                 child: Padding(
@@ -366,6 +368,143 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _movePastTaskToToday(PastUnfinishedTask item) async {
+    if (item.isRecurring || item.taskIndex == null) return;
+    final oldTasks = DataManager.tasks[item.dateStr];
+    if (oldTasks == null || item.taskIndex! >= oldTasks.length) return;
+    final moved = oldTasks.removeAt(item.taskIndex!);
+    DataManager.tasks.putIfAbsent(_currentDateStr, () => []);
+    DataManager.tasks[_currentDateStr]!.add(moved);
+    setState(() {});
+    await Future.wait([
+      DataManager.saveTasksForDate(item.dateStr),
+      DataManager.saveTasksForDate(_currentDateStr),
+    ]);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("'${moved['text']}' 항목을 오늘로 옮겼습니다."),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
+    }
+  }
+
+  Widget _buildRecentUnfinishedCard() {
+    final pastItems = DataManager.getRecentUnfinishedTasks(_currentDate, days: 3);
+    if (pastItems.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3E0),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFFFCC80), width: 1),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => setState(() => _pastExpanded = !_pastExpanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      const Text('⏪', style: TextStyle(fontSize: 15)),
+                      const SizedBox(width: 6),
+                      Text(
+                        '최근 3일 미완료 (${pastItems.length}건)',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.deepOrange),
+                      ),
+                    ],
+                  ),
+                  Icon(
+                    _pastExpanded ? Icons.expand_less : Icons.expand_more,
+                    color: Colors.deepOrange,
+                    size: 20,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_pastExpanded)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 170),
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                itemCount: pastItems.length,
+                separatorBuilder: (_, _) => const Divider(height: 1, color: Color(0xFFFFE0B2)),
+                itemBuilder: (ctx, i) {
+                  final item = pastItems[i];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          visualDensity: VisualDensity.compact,
+                          activeColor: item.isRecurring ? Colors.teal : Colors.deepOrangeAccent,
+                          value: false,
+                          onChanged: (_) async {
+                            if (item.isRecurring && item.recurringId != null) {
+                              await DataManager.setRecurringDone(item.dateStr, item.recurringId!, true);
+                            } else if (item.taskIndex != null) {
+                              final list = DataManager.tasks[item.dateStr];
+                              if (list != null && item.taskIndex! < list.length) {
+                                list[item.taskIndex!]['done'] = true;
+                                await DataManager.saveTasksForDate(item.dateStr);
+                              }
+                            }
+                            _refresh();
+                          },
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            item.shortDate,
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.deepOrange),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        if (item.isRecurring) ...[
+                          const Icon(Icons.repeat, size: 12, color: Colors.teal),
+                          const SizedBox(width: 3),
+                        ],
+                        Expanded(
+                          child: Text(
+                            item.text,
+                            style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (!item.isRecurring)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () => _movePastTaskToToday(item),
+                            child: const Text('오늘로', style: TextStyle(fontSize: 11, color: Colors.brown, fontWeight: FontWeight.bold)),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
       ),
     );
   }

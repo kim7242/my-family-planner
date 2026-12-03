@@ -145,8 +145,6 @@ def main():
     force = os.environ.get("FORCE_SEND", "").lower() in ("1", "true", "yes")
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
-    yesterday_kst = now_kst - timedelta(days=1)
-    yesterday_str = yesterday_kst.strftime("%Y-%m-%d")
 
     push_settings = fetch_json("push_settings") or {}
     if not should_send_now(push_settings, now_kst, force):
@@ -163,25 +161,41 @@ def main():
     recurring_tasks = fetch_json("recurring_tasks") or []
     recurring_done = fetch_json(f"recurring_done/{today_str}") or {}
 
-    y_tasks = fetch_json(f"tasks/{yesterday_str}") or []
-    y_supplies = fetch_json(f"supplies/{yesterday_str}") or {}
-    y_recurring_done = fetch_json(f"recurring_done/{yesterday_str}") or {}
-
     todo_items = collect_unfinished_todos(now_kst, tasks, recurring_tasks, recurring_done)
     supply_count, supply_cats = collect_unfinished_supplies(supplies)
     today_annivs = get_today_anniversaries(now_kst, anniversaries)
 
-    y_todo_items = collect_unfinished_todos(yesterday_kst, y_tasks, recurring_tasks, y_recurring_done)
-    y_supply_count, y_supply_cats = collect_unfinished_supplies(y_supplies)
+    # 최근 3일(1~3일 전) 미완료 할 일·반복 일정·준비물 수집
+    past_todo_items = []
+    past_supply_count = 0
+    past_supply_cats = []
+    for delta in (1, 2, 3):
+        past_dt = now_kst - timedelta(days=delta)
+        past_str = past_dt.strftime("%Y-%m-%d")
+        past_label = past_dt.strftime("%m/%d")
+
+        p_tasks = fetch_json(f"tasks/{past_str}") or []
+        p_supplies = fetch_json(f"supplies/{past_str}") or {}
+        p_rec_done = fetch_json(f"recurring_done/{past_str}") or {}
+
+        for item_text in collect_unfinished_todos(past_dt, p_tasks, recurring_tasks, p_rec_done):
+            past_todo_items.append(f"{past_label} {item_text}")
+
+        s_cnt, s_cats = collect_unfinished_supplies(p_supplies)
+        if s_cnt > 0:
+            past_supply_count += s_cnt
+            for c in s_cats:
+                if c not in past_supply_cats:
+                    past_supply_cats.append(c)
 
     has_today = bool(todo_items or supply_count > 0 or today_annivs)
-    has_yesterday = bool(y_todo_items or y_supply_count > 0)
+    has_past = bool(past_todo_items or past_supply_count > 0)
 
-    if not has_today and not has_yesterday:
+    if not has_today and not has_past:
         if not force:
-            print("오늘 일정 및 어제 미완료 일정이 없어 알림을 건너뜁니다.")
+            print("오늘 일정 및 최근 3일 미완료 일정이 없어 알림을 건너뜁니다.")
             return
-        body = "테스트 발송: 오늘·어제 미완료 일정은 없지만 푸시 연동이 정상입니다! 🎉"
+        body = "테스트 발송: 오늘·최근 3일 미완료 일정은 없지만 푸시 연동이 정상입니다! 🎉"
     else:
         lines = []
         if today_annivs:
@@ -191,13 +205,13 @@ def main():
         if supply_count > 0:
             lines.append(f"🎒 오늘 준비물 {supply_count}개 ({', '.join(supply_cats[:2])})")
 
-        if has_yesterday:
-            y_parts = []
-            if y_todo_items:
-                y_parts.append(f"할일 {len(y_todo_items)}건 ({format_preview(y_todo_items)})")
-            if y_supply_count > 0:
-                y_parts.append(f"준비물 {y_supply_count}개 ({', '.join(y_supply_cats[:2])})")
-            lines.append(f"⏪ 어제 미완료: {' · '.join(y_parts)}")
+        if has_past:
+            p_parts = []
+            if past_todo_items:
+                p_parts.append(f"할일 {len(past_todo_items)}건 ({format_preview(past_todo_items, limit=4)})")
+            if past_supply_count > 0:
+                p_parts.append(f"준비물 {past_supply_count}개 ({', '.join(past_supply_cats[:2])})")
+            lines.append(f"⏪ 최근 3일 미완료: {' · '.join(p_parts)}")
 
         body = "\n".join(lines)
 
